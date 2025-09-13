@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Student Finance Manager Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      background: #f5f7fa;
+      margin: 0;
+      padding: 1rem;
+    }
+    h1 {
+      text-align: center;
+      color: #333;
+    }
+    main {
+      max-width: 900px;
+      margin: auto;
+      background: white;
+      padding: 1rem 2rem;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgb(0 0 0 / 0.1);
+    }
+    form {
+      display: grid;
+      grid-template-columns: 1fr 3fr 1fr 1fr auto;
+      gap: 0.75rem;
+      margin-bottom: 1rem;
+      align-items: center;
+    }
+    input, button, select {
+      padding: 0.5rem;
+      font-size: 1rem;
+      border-radius: 4px;
+      border: 1px solid #ccc;
+    }
+    button {
+      background: #3f51b5;
+      color: white;
+      border: none;
+      cursor: pointer;
+      transition: background 0.3s ease;
+    }
+    button:hover {
+      background: #303f9f;
+    }
+    .alert {
+      padding: 0.5rem;
+      margin-bottom: 1rem;
+      border-radius: 4px;
+      color: white;
+      font-weight: bold;
+    }
+    .alert-warning {
+      background: #fbc02d;
+      color: #5d4037;
+    }
+    .alert-danger {
+      background: #d32f2f;
+    }
+    .dashboard {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2rem;
+    }
+    .chart-container {
+      background: #fafafa;
+      padding: 1rem;
+      border-radius: 8px;
+      box-shadow: inset 0 0 5px #ddd;
+    }
+    progress {
+      width: 100%;
+      height: 1.5rem;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    label {
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Student Finance Manager</h1>
+    
+    <expense-input></expense-input>
+    
+    <budget-alerts></budget-alerts>
+    
+    <goal-tracker></goal-tracker>
+    
+    <div class="dashboard">
+      <spending-chart></spending-chart>
+      <category-breakdown></category-breakdown>
+    </div>
+  </main>
+
+<script>
+  // Dummy AI categorizer based on keywords
+  const CATEGORY_KEYWORDS = {
+    "Food & Drink": ["coffee", "restaurant", "dinner", "lunch", "food", "cafe"],
+    "Transport": ["uber", "taxi", "bus", "train", "metro", "gas"],
+    "Entertainment": ["movie", "netflix", "concert", "game", "subscription"],
+    "Books & Supplies": ["book", "notebook", "stationery"],
+    "Rent & Utilities": ["rent", "electricity", "water", "internet"],
+    "Miscellaneous": []
+  };
+
+  function categorizeExpense(description) {
+    const desc = description.toLowerCase();
+    let bestCategory = "Miscellaneous";
+    let maxScore = 0;
+    for (const [category, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
+      let score = keywords.reduce((acc, kw) => acc + (desc.includes(kw) ? 1 : 0), 0);
+      if(score > maxScore) {
+        maxScore = score;
+        bestCategory = category;
+      }
+    }
+    return bestCategory;
+  }
+
+  // Central data store (would be server in real app)
+  const state = {
+    transactions: [],
+    goals: [],
+    budgets: {
+      "Food & Drink": 300,
+      "Transport": 150,
+      "Entertainment": 100,
+      "Books & Supplies": 75,
+      "Rent & Utilities": 500,
+      "Miscellaneous": 50,
+    }
+  };
+
+  // Web Component: Expense Input
+  class ExpenseInput extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({mode: 'open'});
+      this.shadowRoot.innerHTML = `
+        <form id="expense-form" aria-label="Add Expense">
+          <input type="date" id="date" required />
+          <input type="text" id="desc" placeholder="Expense description" required />
+          <input type="number" id="amount" placeholder="Amount" step="0.01" min="0.01" required />
+          <button type="submit">Add Expense</button>
+        </form>
+        <p id="categoryResult" style="font-weight:bold; margin-top:0.5rem;"></p>
+      `;
+    }
+
+    connectedCallback() {
+      this.shadowRoot.getElementById('expense-form').addEventListener('submit', this.addExpense.bind(this));
+    }
+
+    addExpense(e) {
+      e.preventDefault();
+      const date = this.shadowRoot.getElementById('date').value;
+      const desc = this.shadowRoot.getElementById('desc').value.trim();
+      const amount = parseFloat(this.shadowRoot.getElementById('amount').value);
+
+      if(!date || !desc || !amount) return;
+
+      const category = categorizeExpense(desc);
+      const txn = {date, description: desc, amount, category};
+      state.transactions.push(txn);
+
+      this.shadowRoot.getElementById('categoryResult').textContent = `Categorized as: ${category}`;
+      
+      // Dispatch global event so other components update
+      window.dispatchEvent(new CustomEvent('transactions-updated'));
+      
+      // Reset form
+      this.shadowRoot.getElementById('expense-form').reset();
+    }
+  }
+  customElements.define('expense-input', ExpenseInput);
+
+  // Web Component: Budget Alerts
+  class BudgetAlerts extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({mode: 'open'});
+      this.shadowRoot.innerHTML = `<div id="alerts"></div>`;
+    }
+    connectedCallback() {
+      window.addEventListener('transactions-updated', () => this.render());
+      this.render();
+    }
+    render() {
+      const alertsContainer = this.shadowRoot.getElementById('alerts');
+      alertsContainer.innerHTML = '';
+      const sums = {};
+      for(const cat in state.budgets) sums[cat] = 0;
+      for(const txn of state.transactions) {
+        sums[txn.category] += txn.amount;
+      }
+      for(const cat in sums) {
+        const spent = sums[cat];
+        const budget = state.budgets[cat];
+        if(spent > budget) {
+          alertsContainer.innerHTML += `<div class="alert alert-danger">Budget exceeded in <strong>${cat}</strong>: $${spent.toFixed(2)} spent (limit $${budget})</div>`;
+        } else if(spent > budget * 0.8) {
+          alertsContainer.innerHTML += `<div class="alert alert-warning">Approaching budget in <strong>${cat}</strong>: $${spent.toFixed(2)} spent (limit $${budget})</div>`;
+        }
+      }
+    }
+  }
+  customElements.define('budget-alerts', BudgetAlerts);
+
+  // Web Component: Goal Tracker
+  class GoalTracker extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({mode: 'open'});
+      this.shadowRoot.innerHTML = `
+        <form id="goal-form" aria-label="Add Goal" style="margin-bottom:1rem;">
+          <select id="goal-category" aria-label="Select Category">
+            <option value="">All Categories</option>
+            ${Object.keys(state.budgets).map(cat => `<option value="${cat}">${cat}</option>`).join('')}
+          </select>
+          <input type="number" id="goal-amount" placeholder="Goal Amount" min="1" step="0.01" required />
+          <input type="date" id="goal-deadline" required />
+          <button type="submit">Set Goal</button>
+        </form>
+        <div id="goals-list"></div>
+      `;
+    }
+
+    connectedCallback() {
+      this.shadowRoot.getElementById('goal-form').addEventListener('submit', this.addGoal.bind(this));
+      window.addEventListener('transactions-updated', () => this.renderGoals());
+      this.renderGoals();
+    }
+
+    addGoal(e) {
+      e.preventDefault();
+      const category = this.shadowRoot.getElementById('goal-category').value || null;
+      const target_amount = parseFloat(this.shadowRoot.getElementById('goal-amount').value);
+      const deadline = this.shadowRoot.getElementById('goal-deadline').value;
+
+      if(!target_amount || !deadline) return;
+
+      state.goals.push({category, target_amount, deadline});
+      this.shadowRoot.getElementById('goal-form').reset();
+      window.dispatchEvent(new CustomEvent('goals-updated'));
+      this.renderGoals();
+    }
+
+    renderGoals() {
+      const container = this.shadowRoot.getElementById('goals-list');
+      if(state.goals.length === 0) {
+        container.innerHTML = "<em>No goals set yet.</em>";
+        return;
+      }
+      container.innerHTML = "";
+      for(const goal of state.goals) {
+        const progress = this.calcProgress(goal);
+        container.innerHTML += `
+          <div style="margin-bottom:0.8rem;">
+            <strong>${goal.category || "All Categories"}</strong> goal: $${goal.target_amount.toFixed(2)} by ${goal.deadline}
+            <progress max="100" value="${progress}"></progress>
+            <span>${progress.toFixed(1)}% complete</span>
+          </div>
+        `;
+      }
+    }
+
+    calcProgress(goal) {
+      const relevantTxns = state.transactions.filter(txn => {
+        const withinDeadline = txn.date <= goal.deadline;
+        return withinDeadline && (!goal.category || txn.category === goal.category);
+      });
+      const spent = relevantTxns.reduce((acc, txn) => acc + txn.amount, 0);
+      return Math.min(100, (spent / goal.target_amount) * 100);
+    }
+  }
+  customElements.define('goal-tracker', GoalTracker);
+
+  // Web Component: Spending Chart
+  class SpendingChart extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({mode: 'open'});
+      this.shadowRoot.innerHTML = `
+        <div class="chart-container">
+          <h3>Spending Over Time</h3>
+          <canvas id="spendingChart" width="400" height="300"></canvas>
+        </div>
+      `;
+      this.chart = null;
+    }
+
+    connectedCallback() {
+      window.addEventListener('transactions-updated', () => this.updateChart());
+      this.updateChart();
+    }
+
+    updateChart() {
+      // Aggregate monthly spending
+      const monthlySums = {};
+      for(const txn of state.transactions) {
+        const ym = txn.date.slice(0,7); // YYYY-MM
+        monthlySums[ym] = (monthlySums[ym] || 0) + txn.amount;
+      }
+      const labels = Object.keys(monthlySums).sort();
+      const data = labels.map(l => monthlySums[l].toFixed(2));
+
+      if(this.chart) this.chart.destroy();
+
+      const ctx = this.shadowRoot.getElementById('spendingChart').getContext('2d');
+      this.chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [{
+            label: 'Total Spending ($)',
+            data,
+            fill: true,
+            borderColor: '#3f51b5',
+            backgroundColor: 'rgba(63,81,181,0.3)',
+            tension: 0.3
+          }]
+        },
+        options: {
+          scales: { y: { beginAtZero: true } },
+          plugins: { legend: { display: true } }
+        }
+      });
+    }
+  }
+  customElements.define('spending-chart', SpendingChart);
+
+  // Web Component: Category Breakdown Pie Chart
+  class CategoryBreakdown extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({mode: 'open'});
+      this.shadowRoot.innerHTML = `
+        <div class="chart-container">
+          <h3>Spending by Category</h3>
+          <canvas id="categoryChart" width="400" height="300"></canvas>
+        </div>
+      `;
+      this.chart = null;
+    }
+
+    connectedCallback() {
+      window.addEventListener('transactions-updated', () => this.updateChart());
+      this.updateChart();
+    }
+
+    updateChart() {
+      const sums = {};
+      for(const cat of Object.keys(state.budgets)) sums[cat] = 0;
+      for(const txn of state.transactions) {
+        sums[txn.category] += txn.amount;
+      }
+      const labels = Object.keys(sums);
+      const data = labels.map(cat => sums[cat].toFixed(2));
+
+      if(this.chart) this.chart.destroy();
+
+      const ctx = this.shadowRoot.getElementById('categoryChart').getContext('2d');
+      this.chart = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels,
+          datasets: [{
+            data,
+            backgroundColor: [
+              '#3f51b5', '#e91e63', '#ff9800',
+              '#009688', '#9c27b0', '#607d8b'
+            ]
+          }]
+        },
+        options: {
+          plugins: { legend: { position: 'bottom' } }
+        }
+      });
+    }
+  }
+  customElements.define('category-breakdown', CategoryBreakdown);
+</script>
+
+</body>
+</html>
